@@ -3,6 +3,7 @@ import {
   OrchestrationV2ThreadSummary,
   ProjectId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadSummaries,
   type RunId,
@@ -30,7 +31,6 @@ import * as ServerConfig from "../config.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 const CACHE_FILE_NAME = "thread-summaries.json";
@@ -51,9 +51,39 @@ type SummaryCache = ReadonlyMap<ThreadId, CachedThreadSummary>;
 const sameEntry = (left: CachedThreadSummary, right: CachedThreadSummary) =>
   left.projectId === right.projectId &&
   left.summary.runId === right.summary.runId &&
+  left.summary.generatedAt === right.summary.generatedAt &&
   left.summary.name === right.summary.name &&
   left.summary.status === right.summary.status &&
   left.summary.workRef === right.summary.workRef;
+
+// A checkpoint rollback ends each run it undoes again; a summary written before then describes
+// undone work.
+const predatesRollback = (
+  summary: OrchestrationV2ThreadSummary,
+  run: { readonly status: string; readonly completedAt?: DateTime.Utc | null | undefined },
+) =>
+  run.status === "rolled_back" &&
+  run.completedAt != null &&
+  Date.parse(summary.generatedAt) < DateTime.toEpochMillis(run.completedAt);
+
+const isCurrent = (
+  summary: OrchestrationV2ThreadSummary | undefined,
+  shell: OrchestrationV2ThreadShell,
+) =>
+  summary !== undefined &&
+  summary.runId === shell.latestRunId &&
+  !predatesRollback(summary, { status: shell.status, completedAt: shell.latestRunCompletedAt });
+
+// The shell shows only the latest run, so a later rollback of earlier runs needs every run.
+const undoneSince = (
+  summary: OrchestrationV2ThreadSummary,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+) => runs.some((run) => predatesRollback(summary, run));
+
+const previousSummaryOf = (
+  summary: OrchestrationV2ThreadSummary | undefined,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+) => (summary !== undefined && undoneSince(summary, runs) ? undefined : summary);
 
 const projectSummaries = (cache: SummaryCache, projectId: ProjectId) =>
   [...cache.values()]
@@ -63,16 +93,31 @@ const projectSummaries = (cache: SummaryCache, projectId: ProjectId) =>
       left.threadId < right.threadId ? -1 : left.threadId > right.threadId ? 1 : 0,
     );
 
+// Only what the client shows counts, so a run that leaves the lines unchanged pushes nothing.
 const sameSummaries = (
   left: OrchestrationV2ThreadSummaries,
   right: OrchestrationV2ThreadSummaries,
-) => left.length === right.length && left.every((summary, index) => summary === right[index]);
+) =>
+  left.length === right.length &&
+  left.every((summary, index) => {
+    const other = right[index];
+    return (
+      other !== undefined &&
+      summary.threadId === other.threadId &&
+      summary.name === other.name &&
+      summary.status === other.status &&
+      summary.workRef === other.workRef
+    );
+  });
 
 export class ThreadSummaryService extends Context.Service<
   ThreadSummaryService,
   {
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
-    /** The project's cached summaries now and after every change; refreshes stale active threads. */
+    /**
+     * The project's cached summaries now and after every visible change. Summaries are written
+     * only while a project has a subscriber; subscribing refreshes its stale active threads.
+     */
     readonly subscribe: (projectId: ProjectId) => Stream.Stream<OrchestrationV2ThreadSummaries>;
     readonly drain: Effect.Effect<void>;
   }
@@ -80,7 +125,6 @@ export class ThreadSummaryService extends Context.Service<
 
 const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
-  const projects = yield* ProjectStore.ProjectStoreV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const textGeneration = yield* TextGeneration.TextGeneration;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -99,6 +143,7 @@ const make = Effect.gen(function* () {
   );
   // Generation is not retried for a run whose summary already failed; its next run tries again.
   const failedRuns = new Map<ThreadId, RunId>();
+  const subscribers = new Map<ProjectId, number>();
   const persistLock = yield* Semaphore.make(1);
 
   // Writes the latest value under the lock, so the file never ends on an older one.
@@ -141,8 +186,8 @@ const make = Effect.gen(function* () {
     shell: OrchestrationV2ThreadShell,
     runId: RunId,
   ) {
-    const project = yield* projects.get(shell.projectId);
-    if (Option.isNone(project)) return;
+    // Stamped before the runs are read, so a rollback during generation makes it stale.
+    const startedAt = yield* DateTime.now;
     const { runs } = yield* threads.getThreadRecords(shell.id, ["runs"]);
     const latestRun = runs.find((run) => run.id === runId);
     if (latestRun === undefined || !ThreadManagementService.isTerminalRunStatus(latestRun.status)) {
@@ -154,26 +199,26 @@ const make = Effect.gen(function* () {
     const messageRunIds = [...new Set([...kept.slice(0, 1), ...kept.slice(-RECENT_RUNS)])].map(
       (run) => run.id,
     );
-    if (messageRunIds.length === 0) return;
+    if (messageRunIds.length === 0) return yield* setEntry(shell.id, undefined);
     const { messages } = yield* threads.getThreadRecords(shell.id, ["messages"], {
       messageRunIds,
       messageRoles: ["user", "assistant"],
     });
     const context = formatThreadTitleContext(messages.filter((message) => !message.streaming));
-    if (context.message.length === 0) return;
+    if (context.message.length === 0) return yield* setEntry(shell.id, undefined);
 
     const settings = resolveProjectSettings(
       yield* serverSettings.getSettings,
       shell.projectId,
     ).settings;
-    // Storage cleanup removes worktrees but keeps the path; CLIs cannot spawn in a missing cwd.
-    const worktreePath = shell.worktreePath;
-    const worktreeExists =
-      worktreePath !== null &&
-      (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false)));
-    const previous = (yield* SubscriptionRef.get(store)).get(shell.id)?.summary;
+    const previous = previousSummaryOf(
+      (yield* SubscriptionRef.get(store)).get(shell.id)?.summary,
+      runs,
+    );
+    // Providers run in a working directory; a summary must not read or load the checkout.
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-summary-" });
     const result = yield* textGeneration.generateThreadSummary({
-      cwd: worktreeExists ? worktreePath : project.value.workspaceRoot,
+      cwd,
       title: shell.title,
       message: context.message,
       ...(previous === undefined
@@ -197,25 +242,39 @@ const make = Effect.gen(function* () {
         name: result.name,
         status: result.status,
         workRef: result.workRef,
-        generatedAt: DateTime.formatIso(yield* DateTime.now),
+        generatedAt: DateTime.formatIso(startedAt),
       },
     });
-  });
+  }, Effect.scoped);
 
   const summarize = Effect.fn("ThreadSummaryService.summarize")(function* (threadId: ThreadId) {
     const shell = yield* threads.getThreadShell(threadId);
-    if (shell === null || shell.archivedAt !== null || !isListedThreadLineage(shell.lineage)) {
+    if (
+      shell === null ||
+      shell.archivedAt !== null ||
+      shell.settledOverride === "settled" ||
+      !isListedThreadLineage(shell.lineage)
+    ) {
       return yield* setEntry(threadId, undefined);
     }
+    const cached = (yield* SubscriptionRef.get(store)).get(threadId);
+    if (cached !== undefined && cached.projectId !== shell.projectId) {
+      yield* setEntry(threadId, { ...cached, projectId: shell.projectId });
+    }
     const runId = shell.latestRunId;
-    // A running thread is summarized when that run ends.
+    // A running thread is summarized when that run ends, an unwatched project when next subscribed.
     if (
+      !subscribers.has(shell.projectId) ||
       shell.activeRunId !== null ||
       runId === null ||
-      (yield* SubscriptionRef.get(store)).get(threadId)?.summary.runId === runId ||
       failedRuns.get(threadId) === runId
     ) {
       return;
+    }
+    if (cached !== undefined && isCurrent(cached.summary, shell)) {
+      if (shell.status !== "rolled_back") return;
+      const { runs } = yield* threads.getThreadRecords(threadId, ["runs"]);
+      if (!undoneSince(cached.summary, runs)) return;
     }
     yield* generate(shell, runId).pipe(
       Effect.catchCause((cause) =>
@@ -253,15 +312,18 @@ const make = Effect.gen(function* () {
   const handle = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
     switch (event.type) {
       case "run.updated":
-        if (
-          ThreadManagementService.isTerminalRunStatus(event.payload.status) &&
-          event.payload.status !== "rolled_back"
-        ) {
+        // A rollback changes the summary's input, so a failure on the same run is tried again.
+        if (event.payload.status === "rolled_back") failedRuns.delete(event.threadId);
+        if (ThreadManagementService.isTerminalRunStatus(event.payload.status)) {
           yield* enqueue(event.threadId);
         }
         return;
+      // A thread moved to another project carries its summary there.
+      case "thread.metadata-updated":
       case "thread.archived":
       case "thread.unarchived":
+      case "thread.settled":
+      case "thread.unsettled":
       case "thread.deleted":
         yield* enqueue(event.threadId);
         return;
@@ -276,16 +338,18 @@ const make = Effect.gen(function* () {
         (entry) => entry.projectId === projectId,
       );
       const cache = yield* SubscriptionRef.get(store);
-      const activeIds = new Set(index.map((entry) => entry.id));
-      // Archived or deleted threads whose removal never ran, as across a restart.
-      const gone = [...cache.values()]
-        .filter((entry) => entry.projectId === projectId && !activeIds.has(entry.summary.threadId))
-        .map((entry) => entry.summary.threadId);
       const candidates = index
         .filter(
           (entry) => isListedThreadLineage(entry.lineage) && entry.settledOverride !== "settled",
         )
         .map((entry) => entry.id);
+      const candidateIds = new Set(candidates);
+      // Archived, deleted, settled or moved threads whose update never ran, as across a restart.
+      const gone = [...cache.values()]
+        .filter(
+          (entry) => entry.projectId === projectId && !candidateIds.has(entry.summary.threadId),
+        )
+        .map((entry) => entry.summary.threadId);
       const shells =
         candidates.length === 0
           ? []
@@ -295,13 +359,18 @@ const make = Effect.gen(function* () {
               threadIds: candidates,
             })).threads;
       const stale = shells
-        .filter(
-          (shell) =>
+        .filter((shell) => {
+          const cached = cache.get(shell.id);
+          return (
             shell.activeRunId === null &&
             shell.latestRunId !== null &&
-            cache.get(shell.id)?.summary.runId !== shell.latestRunId &&
-            failedRuns.get(shell.id) !== shell.latestRunId,
-        )
+            // Rolled-back threads get the exact check against every run when processed.
+            (cached?.projectId !== projectId ||
+              !isCurrent(cached.summary, shell) ||
+              shell.status === "rolled_back") &&
+            failedRuns.get(shell.id) !== shell.latestRunId
+          );
+        })
         .map((shell) => shell.id);
       yield* Effect.forEach([...gone, ...stale], enqueue, { discard: true });
     },
@@ -327,12 +396,30 @@ const make = Effect.gen(function* () {
     },
   );
 
+  // Counted before warm runs, so the threads it queues are summarized.
+  const watch = (projectId: ProjectId) =>
+    Effect.acquireRelease(
+      Effect.sync(() => subscribers.set(projectId, (subscribers.get(projectId) ?? 0) + 1)),
+      () =>
+        Effect.sync(() => {
+          const remaining = (subscribers.get(projectId) ?? 1) - 1;
+          if (remaining === 0) subscribers.delete(projectId);
+          else subscribers.set(projectId, remaining);
+        }),
+    );
+
   const subscribe: ThreadSummaryService["Service"]["subscribe"] = (projectId) =>
-    Stream.merge(
-      Stream.fromEffectDrain(warm(projectId)),
-      SubscriptionRef.changes(store).pipe(
-        Stream.map((cache) => projectSummaries(cache, projectId)),
-        Stream.changesWith(sameSummaries),
+    Stream.unwrap(
+      watch(projectId).pipe(
+        Effect.as(
+          Stream.merge(
+            Stream.fromEffectDrain(warm(projectId)),
+            SubscriptionRef.changes(store).pipe(
+              Stream.map((cache) => projectSummaries(cache, projectId)),
+              Stream.changesWith(sameSummaries),
+            ),
+          ),
+        ),
       ),
     );
 

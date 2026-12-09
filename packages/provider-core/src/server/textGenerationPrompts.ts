@@ -500,12 +500,12 @@ const THREAD_SUMMARY_PROMPT = `Summarize where the work in this T3 Code thread s
 Return JSON with keys name, status, and workRef.
 
 name: the feature or task this thread works on.
-- 2-6 words, at most 40 characters, specific enough to tell it apart from other work in the same project, such as "Threads notice card headline" or "Updates list rollback".
+- 2-6 words, at most 36 characters, specific enough to tell it apart from other work in the same project, such as "Threads notice card headline" or "Updates list rollback".
 - Name the product change, not the process (research, plan, review, PR, tests, CI, merge) unless that is the work itself.
 - No issue or PR numbers, quotes, labels, or trailing punctuation.
 
-status: where the work stands now, in one line of at most 80 characters.
-- Concrete facts from the latest messages: what is done, what is waiting or next, blockers, PR state, and test results, such as "PR #4821 ready; host tests pass; waiting for review".
+status: where the work stands now, as one complete short phrase of at most 55 characters, the most important fact first.
+- Concrete facts from the latest messages: what is done, what is waiting or next, blockers, PR state, or test results, such as "PR #4821 ready; waiting for review".
 - When the last message asks the user something or waits on them, say what it waits for.
 - Telegraphic: no filler, no "The agent", no first person, no trailing period. State the present, not the history.
 
@@ -535,7 +535,7 @@ export function buildThreadSummaryPrompt(input: ThreadSummaryPromptInput) {
 }
 
 const MAX_SUMMARY_NAME_CHARS = 40;
-const MAX_SUMMARY_STATUS_CHARS = 80;
+const MAX_SUMMARY_STATUS_CHARS = 60;
 const PULL_REQUEST_REF = /^(?:(?:pr|pull request)\s*#?|#)\s*(\d+)$/i;
 const ISSUE_KEY_REF = /^[a-z][a-z0-9]*-\d+$/i;
 

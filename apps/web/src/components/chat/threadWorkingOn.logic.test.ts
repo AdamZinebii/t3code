@@ -190,24 +190,31 @@ describe("resolveWorkingOnFeatures", () => {
       },
     };
     const silent = thread("silent", 2);
+    const failed = { ...running, status: "failed" as const, lastError: "Provider crashed" };
+    const limited = thread("limited", 3, {
+      runtime: { ...failed, lastError: "Plan limit reached", lastErrorClass: "usage_limit" },
+    });
     expect(
-      resolve([withMessage, silent], [], "plain").map(({ name, status, state }) => ({
-        name,
-        status,
-        state,
-      })),
+      resolve(
+        [withMessage, silent, limited, thread("failed", 4, { runtime: failed })],
+        [],
+        "plain",
+      ).map(({ name, status, state }) => ({ name, status, state })),
     ).toEqual([
       { name: "Title plain", status: "Tests pass on the branch", state: "working" },
+      { name: "Title failed", status: "No summary yet", state: "attention" },
+      { name: "Title limited", status: "No summary yet", state: "attention" },
       { name: "Title silent", status: "No summary yet", state: "idle" },
     ]);
   });
 
+  // The server keeps no summary for a settled thread, so a settled current thread marks nothing.
   it.each([
-    { current: "b", expected: ["b", "c", "a"] },
-    { current: "subagent", expected: ["a", "c", "b"] },
-    { current: "settled", expected: ["c", "b", "a"] },
-    { current: "missing", expected: ["c", "b", "a"] },
-  ])("marks and leads with the current feature: $current", ({ current, expected }) => {
+    { current: "b", expected: ["b", "c", "a"], marked: ["b"] },
+    { current: "subagent", expected: ["a", "c", "b"], marked: ["a"] },
+    { current: "settled", expected: ["c", "b", "a"], marked: [] },
+    { current: "missing", expected: ["c", "b", "a"], marked: [] },
+  ])("marks and leads with the current feature: $current", ({ current, expected, marked }) => {
     const features = resolve(
       [
         thread("a", 1),
@@ -216,11 +223,12 @@ describe("resolveWorkingOnFeatures", () => {
         subagentOf("subagent", "a"),
         thread("settled", 9, { settledOverride: "settled" }),
       ],
-      [summary("settled", "CYC-1"), summary("c", "eng-1")],
+      [summary("c", "eng-1")],
       current,
     );
     expect(features.map((feature) => feature.threadId)).toEqual(expected);
-    const marked = features.filter((feature) => feature.current).map((feature) => feature.threadId);
-    expect(marked).toEqual(current === "missing" ? [] : [expected[0]]);
+    expect(
+      features.filter((feature) => feature.current).map((feature) => feature.threadId),
+    ).toEqual(marked);
   });
 });

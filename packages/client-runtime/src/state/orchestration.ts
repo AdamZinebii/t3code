@@ -179,11 +179,11 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
         tag: ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion,
         idleTtlMs: 0,
       }),
-      // The project's AI thread summaries, while a thread details card shows Working on.
+      // The project's AI thread summaries for Working on. The default 5-minute idle TTL keeps the
+      // stream open after the card closes, so reopening it shows them at once.
       threadSummaries: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
         label: "environment-data:orchestration-v2:thread-summaries",
         tag: ORCHESTRATION_V2_WS_METHODS.subscribeThreadSummaries,
-        idleTtlMs: 0,
       }),
     },
     turnDiff: createEnvironmentRpcQueryAtomFamily(runtime, {

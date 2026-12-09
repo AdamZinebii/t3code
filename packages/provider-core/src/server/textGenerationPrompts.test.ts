@@ -49,7 +49,7 @@ describe("sanitizeThreadSummary", () => {
       },
       expected: {
         name: "Threads notice card headline and…",
-        status: "Host tests pass; PR #4821 marked ready; waiting on review from both bots and…",
+        status: "Host tests pass; PR #4821 marked ready; waiting on review…",
         workRef: null,
       },
     },

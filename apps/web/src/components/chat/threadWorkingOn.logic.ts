@@ -61,7 +61,15 @@ function isWorkingOnThread(
 
 function threadState(shell: EnvironmentThreadShell): WorkingOnState {
   const status = resolveSidebarThreadStatus(shell);
-  if (status === "approval" || status === "input" || status === "request") return "attention";
+  if (
+    status === "approval" ||
+    status === "input" ||
+    status === "request" ||
+    status === "limited" ||
+    status === "failed"
+  ) {
+    return "attention";
+  }
   if (status === "preparing" || status === "working" || status === "waiting") return "working";
   return "idle";
 }
@@ -99,8 +107,7 @@ export function resolveWorkingOnFeatures(input: {
     else group.push(shell);
   }
 
-  // A subagent or side chat counts as its listed ancestor. A current thread that is settled
-  // still marks the feature its summary names.
+  // A subagent or side chat counts as its listed ancestor.
   const rowThreadId = resolveSidebarRowThreadId(
     input.currentThreadId,
     input.environmentId,

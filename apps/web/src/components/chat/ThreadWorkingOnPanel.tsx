@@ -8,6 +8,7 @@ import {
   useQuietThreadShells,
   useServerConfigs,
 } from "../../state/entities";
+import { useConnectedEnvironmentIds } from "../../state/environments";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -38,7 +39,7 @@ export function ThreadWorkingOnPanel(props: {
   const navigate = useNavigate();
   // Without the capability, rows show each thread's title and latest message instead.
   const summariesSupported = useServerConfigs().get(props.environmentId)?.threadSummaries === true;
-  const { data: summaries } = useEnvironmentQuery(
+  const { data: summaries, error } = useEnvironmentQuery(
     summariesSupported
       ? orchestrationEnvironment.v2.threadSummaries({
           environmentId: props.environmentId,
@@ -46,6 +47,7 @@ export function ThreadWorkingOnPanel(props: {
         })
       : null,
   );
+  const connected = useConnectedEnvironmentIds().includes(props.environmentId);
   const allShells = useQuietThreadShells();
   const delegatedUnderParent = useDelegatedUnderParent();
   const nowMs = useSnoozeWakeClock(allShells);
@@ -59,19 +61,24 @@ export function ThreadWorkingOnPanel(props: {
     delegatedUnderParent,
     now: new Date(nowMs).toISOString(),
   });
+  // Ungrouped fallback rows would regroup as soon as the first summaries arrive. An unreachable
+  // environment sends none, so it keeps the fallback rows.
+  const loading = summariesSupported && connected && summaries === null && error === null;
 
   return (
     <ThreadDetailsSection
       headingId="thread-details-working-on-heading"
       title="Working on"
       actions={
-        features.length > 0 ? (
+        !loading && features.length > 0 ? (
           <span className="text-xs tabular-nums text-muted-foreground">{features.length}</span>
         ) : null
       }
     >
-      {features.length === 0 ? (
-        <p className="m-0 px-2.5 py-1.5 text-xs text-muted-foreground">No active chats</p>
+      {loading || features.length === 0 ? (
+        <p className="m-0 px-2.5 py-1.5 text-xs text-muted-foreground">
+          {loading ? "Loading" : "No active chats"}
+        </p>
       ) : (
         // ScrollArea's max-height viewport measures badly inside this scrolling panel.
         <ul
