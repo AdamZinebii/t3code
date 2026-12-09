@@ -77,6 +77,26 @@ export interface ThreadTitleGenerationResult {
   needsRefinement?: boolean | undefined;
 }
 
+export interface ThreadSummaryGenerationInput {
+  cwd: string;
+  /** The thread's current title. */
+  title: string;
+  /** Recent conversation, already formatted and bounded by the caller. */
+  message: string;
+  previousSummary?: ThreadSummaryGenerationResult | undefined;
+  modelSelection: ModelSelection;
+  projectId?: ProjectId | null | undefined;
+}
+
+export interface ThreadSummaryGenerationResult {
+  /** Short name of the feature or task the thread works on. */
+  name: string;
+  /** Where the work stands now. */
+  status: string;
+  /** The issue or pull request the work belongs to, as the conversation names it. */
+  workRef: string | null;
+}
+
 export interface ReviewGuideStackLayer {
   readonly number: number;
   readonly title: string | null;
@@ -137,4 +157,8 @@ export interface ProviderTextGeneration {
   readonly generateReviewGuide: (
     input: ReviewGuideGenerationInput,
   ) => Effect.Effect<ReviewGuideGenerationResult, TextGenerationError>;
+
+  readonly generateThreadSummary: (
+    input: ThreadSummaryGenerationInput,
+  ) => Effect.Effect<ThreadSummaryGenerationResult, TextGenerationError>;
 }

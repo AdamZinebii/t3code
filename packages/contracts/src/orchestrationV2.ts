@@ -3638,6 +3638,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   subscribeThread: "orchestration.subscribeThread",
   subscribeCommandOutput: "orchestration.subscribeCommandOutput",
   subscribePromptSuggestion: "orchestration.subscribePromptSuggestion",
+  subscribeThreadSummaries: "orchestration.subscribeThreadSummaries",
 } as const;
 
 export const OrchestrationV2SubscribeCommandOutputInput = Schema.Struct({
@@ -3676,6 +3677,26 @@ export const OrchestrationV2PromptSuggestion = Schema.NullOr(
   Schema.Struct({ runId: RunId, text: Schema.String }),
 );
 export type OrchestrationV2PromptSuggestion = typeof OrchestrationV2PromptSuggestion.Type;
+
+export const OrchestrationV2SubscribeThreadSummariesInput = Schema.Struct({
+  projectId: ProjectId,
+});
+
+/** Unpersisted AI summary of a thread's work as of a finished run: what it is building and where it stands. */
+export const OrchestrationV2ThreadSummary = Schema.Struct({
+  threadId: ThreadId,
+  runId: RunId,
+  name: Schema.String,
+  status: Schema.String,
+  /** The issue or pull request the work belongs to, as the thread names it; threads sharing one are one feature. */
+  workRef: Schema.NullOr(Schema.String),
+  generatedAt: IsoDateTime,
+});
+export type OrchestrationV2ThreadSummary = typeof OrchestrationV2ThreadSummary.Type;
+
+/** Every cached summary for the project's threads; the client decides which threads are active. */
+export const OrchestrationV2ThreadSummaries = Schema.Array(OrchestrationV2ThreadSummary);
+export type OrchestrationV2ThreadSummaries = typeof OrchestrationV2ThreadSummaries.Type;
 
 export const OrchestrationV2ArchivedShellSnapshot = Schema.Struct({
   schemaVersion: PositiveInt,
@@ -4359,6 +4380,10 @@ export const OrchestrationV2RpcSchemas = {
   subscribePromptSuggestion: {
     input: OrchestrationV2SubscribePromptSuggestionInput,
     output: OrchestrationV2PromptSuggestion,
+  },
+  subscribeThreadSummaries: {
+    input: OrchestrationV2SubscribeThreadSummariesInput,
+    output: OrchestrationV2ThreadSummaries,
   },
 } as const;
 
