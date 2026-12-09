@@ -289,6 +289,8 @@ function createTextGeneration(
       Effect.succeed({
         title: "Update workflow",
       }),
+    generateThreadSummary: () =>
+      Effect.succeed({ name: "Stacked git actions", status: "In progress", workRef: null }),
     generateReviewGuide: () => Effect.succeed({ stops: [] }),
     generateTranscriptionPostProcessing: () =>
       Effect.succeed({ transcription: "processed transcript" }),
@@ -340,6 +342,7 @@ function createTextGeneration(
             }),
         ),
       ),
+    generateThreadSummary: (input) => implementation.generateThreadSummary(input),
     generateReviewGuide: (input) => implementation.generateReviewGuide(input),
     generateTranscriptionPostProcessing: (input) =>
       implementation.generateTranscriptionPostProcessing(input),

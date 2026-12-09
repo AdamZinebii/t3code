@@ -33,6 +33,8 @@ export type {
   PrContentGenerationResult,
   ReviewGuideGenerationInput,
   ReviewGuideGenerationResult,
+  ThreadSummaryGenerationInput,
+  ThreadSummaryGenerationResult,
   ThreadTitleGenerationInput,
   ThreadTitleGenerationResult,
   TranscriptionPostProcessingInput,
@@ -48,6 +50,7 @@ type TextGenerationOp =
   | "generatePrContent"
   | "generateBranchName"
   | "generateThreadTitle"
+  | "generateThreadSummary"
   | "generateReviewGuide"
   | "generateTranscriptionPostProcessing";
 
@@ -219,6 +222,14 @@ export const make = Effect.gen(function* () {
               modelSelection,
             });
           }),
+      );
+    }),
+    generateThreadSummary: Effect.fn("TextGeneration.generateThreadSummary")(function (input) {
+      return generate(
+        "generateThreadSummary",
+        input.modelSelection,
+        input.projectId,
+        (service, modelSelection) => service.generateThreadSummary({ ...input, modelSelection }),
       );
     }),
   });

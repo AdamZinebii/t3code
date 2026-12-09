@@ -23,6 +23,7 @@ import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 import { ThreadServersPanel } from "./ThreadServersPanel";
+import { ThreadWorkingOnPanel } from "./ThreadWorkingOnPanel";
 import {
   ThreadDetailsContext,
   ThreadDetailsUsage,
@@ -162,11 +163,18 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         return (
           <>
             <div className="group/details-items">
+              {visible.workingOn ? (
+                <ThreadWorkingOnPanel
+                  environmentId={props.environmentId}
+                  projectId={props.projectId}
+                  threadId={props.threadId}
+                />
+              ) : null}
+
               {show.environment || show.openIn || show.scripts ? (
                 <ThreadDetailsSection
                   headingId="thread-details-workspace-heading"
                   title="Workspace"
-                  separated={false}
                   showHeading={false}
                 >
                   <div className="flex flex-col">
@@ -217,7 +225,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                   headingId="thread-details-version-control-heading"
                   title="Version Control"
                   showHeading={false}
-                  separated={density === "full"}
+                  separated={
+                    density === "full" || !(show.environment || show.openIn || show.scripts)
+                  }
                 >
                   <div className="flex flex-col">
                     {show.branch ? (
